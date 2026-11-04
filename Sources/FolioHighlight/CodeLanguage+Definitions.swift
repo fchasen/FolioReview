@@ -33,6 +33,7 @@ public extension CodeLanguage {
         lineComment: "//",
         blockCommentOpen: "/*",
         blockCommentClose: "*/",
+        parentID: "javascript",
         bundle: .module,
         queryResource: "typescript-highlights",
         language: Language(language: tree_sitter_typescript())

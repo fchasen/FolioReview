@@ -37,7 +37,7 @@ public final class FolioHighlighter {
     public func runs(for snippetText: String, language: CodeLanguage) -> [Run] {
         guard language.id != CodeLanguage.plain.id,
               let tsLanguage = language.language,
-              let queryURL = queryURL(for: language) else {
+              let queryData = queryData(for: language) else {
             return []
         }
 
@@ -53,7 +53,7 @@ public final class FolioHighlighter {
 
         let query: Query
         do {
-            query = try Query(language: tsLanguage, url: queryURL)
+            query = try Query(language: tsLanguage, data: queryData)
         } catch {
             return []
         }
@@ -70,7 +70,7 @@ public final class FolioHighlighter {
 
         guard language.id != CodeLanguage.plain.id,
               let tsLanguage = language.language,
-              let queryURL = queryURL(for: language) else {
+              let queryData = queryData(for: language) else {
             parser = nil
             tree = nil
             query = nil
@@ -96,7 +96,7 @@ public final class FolioHighlighter {
 
         let query: Query
         do {
-            query = try Query(language: tsLanguage, url: queryURL)
+            query = try Query(language: tsLanguage, data: queryData)
         } catch {
             self.parser = nil
             self.tree = nil
@@ -177,10 +177,25 @@ public final class FolioHighlighter {
         return CaptureMapping.color(for: head, theme: theme)
     }
 
-    private func queryURL(for language: CodeLanguage) -> URL? {
-        guard let bundle = language.bundle, let resource = language.queryResource else { return nil }
-        return bundle.url(forResource: resource, withExtension: "scm", subdirectory: "Queries")
-            ?? bundle.url(forResource: resource, withExtension: "scm")
+    private func queryData(for language: CodeLanguage) -> Data? {
+        guard let own = querySource(for: language) else { return nil }
+        var sources = [own]
+        var visited: Set<String> = [language.id]
+        var parentID = language.parentID
+        while let id = parentID, visited.insert(id).inserted,
+              let parent = CodeLanguageRegistry.all.first(where: { $0.id == id }) {
+            if let source = querySource(for: parent) { sources.insert(source, at: 0) }
+            parentID = parent.parentID
+        }
+        return Data(sources.joined(separator: "\n").utf8)
+    }
+
+    private func querySource(for language: CodeLanguage) -> String? {
+        guard let bundle = language.bundle, let resource = language.queryResource,
+              let url = bundle.url(forResource: resource, withExtension: "scm", subdirectory: "Queries")
+                ?? bundle.url(forResource: resource, withExtension: "scm")
+        else { return nil }
+        return try? String(contentsOf: url, encoding: .utf8)
     }
 
     private func makeInputEdit(replacing nsRange: NSRange, with replacement: String, in oldText: String) -> InputEdit {

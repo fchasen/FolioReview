@@ -71,21 +71,22 @@ struct SplitFolioRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            ZStack {
-                if line == nil {
-                    DiagonalHatch(color: theme.emptyMirrorHatch, spacing: 6, lineWidth: 1)
-                } else {
-                    HStack(spacing: 0) {
-                        Rectangle()
-                            .fill(Color(gutterColor(for: line)))
-                            .frame(width: gutterWidth + 8)
-                        Rectangle()
-                            .fill(Color(rowColor(for: line)))
-                    }
-                }
-                if inSelection {
-                    Rectangle().fill(Color(theme.selectionFill))
-                }
+            if inSelection {
+                Color(theme.selectionFill)
+            }
+        }
+        .background(alignment: .leading) {
+            if line != nil {
+                Color(gutterColor(for: line))
+                    .frame(width: gutterWidth + 8)
+            }
+        }
+        .background {
+            if line == nil {
+                DiagonalHatch(color: theme.emptyMirrorHatch, spacing: 6, lineWidth: 1)
+            } else {
+                Color(rowColor(for: line))
+                    .padding(.leading, gutterWidth + 8)
             }
         }
         .overlay(alignment: .leading) {

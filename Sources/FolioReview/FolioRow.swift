@@ -37,21 +37,17 @@ struct FolioRow: View {
             code
         }
         .background {
-            ZStack {
-                HStack(spacing: 0) {
-                    Rectangle()
-                        .fill(Color(theme.gutterColor(for: line.kind)))
-                        .frame(width: gutterWidth + 8)
-                    Rectangle()
-                        .fill(Color(theme.gutterColor(for: line.kind)))
-                        .frame(width: gutterWidth + 8)
-                    Rectangle()
-                        .fill(Color(theme.rowColor(for: line.kind)))
-                }
-                if isInSelection {
-                    Rectangle().fill(Color(theme.selectionFill))
-                }
+            if isInSelection {
+                Color(theme.selectionFill)
             }
+        }
+        .background(alignment: .leading) {
+            Color(theme.gutterColor(for: line.kind))
+                .frame(width: 2 * (gutterWidth + 8))
+        }
+        .background {
+            Color(theme.rowColor(for: line.kind))
+                .padding(.leading, 2 * (gutterWidth + 8))
         }
         .overlay(alignment: .leading) {
             if let accent = theme.accentColor(for: line.kind) {

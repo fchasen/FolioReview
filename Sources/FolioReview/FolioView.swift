@@ -643,8 +643,7 @@ public struct FolioView: View {
                 }
             case .split:
                 let splitRows = splitRows(in: range, diff: diff)
-                ForEach(splitRows.indices, id: \.self) { rowIndex in
-                    let row = splitRows[rowIndex]
+                ForEach(splitRows, id: \.minIndex) { row in
                     let leftAbs = row.leftIndex
                     let rightAbs = row.rightIndex
                     let leftLine = leftAbs.flatMap { i -> DiffLine? in

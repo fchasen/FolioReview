@@ -24,11 +24,8 @@ struct SplitFolioRow: View {
     let isLeftInSelection: Bool
     let isRightInSelection: Bool
     let coordinateSpace: String
-    let reportsSelection: Bool
+    let reportsCell: Bool
     let allowsTextSelection: Bool
-
-    @State private var isLeftHovered: Bool = false
-    @State private var isRightHovered: Bool = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -43,6 +40,10 @@ struct SplitFolioRow: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    static func commentSlotLeading(gutterWidth: CGFloat) -> CGFloat {
+        gutterWidth + 8 + 14
+    }
+
     private enum CellSide { case left, right }
 
     @ViewBuilder
@@ -52,9 +53,7 @@ struct SplitFolioRow: View {
         let number = side == .left ? line?.oldNumber : line?.newNumber
         let mark = side == .left ? leftMark : rightMark
         let onMarkTap = side == .left ? onLeftMarkTap : onRightMarkTap
-        let onCreate = side == .left ? onCreateLeftComment : onCreateRightComment
         let inSelection = side == .left ? isLeftInSelection : isRightInSelection
-        let isHovered = side == .left ? isLeftHovered : isRightHovered
         let runs = side == .left ? leftRuns : rightRuns
 
         HStack(alignment: .top, spacing: 0) {
@@ -63,9 +62,7 @@ struct SplitFolioRow: View {
             CommentSlot(
                 mark: mark,
                 theme: theme,
-                isHovered: isHovered,
-                onMarkTap: onMarkTap,
-                onCreate: onCreate
+                onMarkTap: onMarkTap
             )
             code(line: line, lineRange: lineRange, runs: runs, side: side)
         }
@@ -96,21 +93,9 @@ struct SplitFolioRow: View {
                     .frame(width: 3)
             }
         }
-        #if os(macOS)
-        .onHover { hovering in
-            guard onCreate != nil else { return }
-            switch side {
-            case .left where isLeftHovered != hovering:
-                isLeftHovered = hovering
-            case .right where isRightHovered != hovering:
-                isRightHovered = hovering
-            default:
-                break
-            }
-        }
-        #else
+        #if !os(macOS)
         .onLongPressGesture(minimumDuration: 0.4, maximumDistance: 10) {
-            guard let onCreate else { return }
+            guard let onCreate = side == .left ? onCreateLeftComment : onCreateRightComment else { return }
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             onCreate()
         }
@@ -122,7 +107,7 @@ struct SplitFolioRow: View {
             line: side == .left ? leftLine?.oldNumber : rightLine?.newNumber,
             side: side == .left ? .oldFile : .newFile,
             in: coordinateSpace,
-            enabled: reportsSelection
+            enabled: reportsCell
         )
     }
 

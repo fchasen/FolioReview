@@ -5,9 +5,8 @@ import FolioHighlight
 struct CommentSlot: View {
     let mark: FolioCommentMark?
     let theme: HighlightTheme
-    let isHovered: Bool
     let onMarkTap: (() -> Void)?
-    let onCreate: (() -> Void)?
+    var onCreate: (() -> Void)? = nil
 
     private let width: CGFloat = 18
 
@@ -31,7 +30,7 @@ struct CommentSlot: View {
             }
             .buttonStyle(.plain)
             .help(mark.count > 1 ? "\(mark.count) comments" : "1 comment")
-        } else if shouldShowCreate, let onCreate {
+        } else if let onCreate {
             Button(action: onCreate) {
                 Image(systemName: "plus")
                     .font(.system(size: plusIconSize, weight: .bold))
@@ -45,10 +44,6 @@ struct CommentSlot: View {
             .buttonStyle(.plain)
             .help("Add comment")
         }
-    }
-
-    private var shouldShowCreate: Bool {
-        isHovered
     }
 
     @ViewBuilder

@@ -16,11 +16,9 @@ struct FolioRow: View {
     let onCreateComment: (() -> Void)?
     let isInSelection: Bool
     let coordinateSpace: String
-    let reportsSelection: Bool
+    let reportsCell: Bool
     let intralineRanges: [NSRange]
     let allowsTextSelection: Bool
-
-    @State private var isHovered: Bool = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -30,9 +28,7 @@ struct FolioRow: View {
             CommentSlot(
                 mark: commentMark,
                 theme: theme,
-                isHovered: isHovered,
-                onMarkTap: onCommentMarkTap,
-                onCreate: onCreateComment
+                onMarkTap: onCommentMarkTap
             )
             code
         }
@@ -59,12 +55,7 @@ struct FolioRow: View {
         .scaledFont(.caption, design: .monospaced)
         .lineLimit(nil)
         .fixedSize(horizontal: false, vertical: true)
-        #if os(macOS)
-        .onHover { hovering in
-            guard onCreateComment != nil, isHovered != hovering else { return }
-            isHovered = hovering
-        }
-        #else
+        #if !os(macOS)
         .onLongPressGesture(minimumDuration: 0.4, maximumDistance: 10) {
             guard let onCreateComment else { return }
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -75,9 +66,14 @@ struct FolioRow: View {
             id: "u-\(line.kind)-\(line.oldNumber ?? -1)-\(line.newNumber ?? -1)",
             line: selectionLine,
             side: selectionSide,
+            contextOldLine: line.kind == .context ? line.oldNumber : nil,
             in: coordinateSpace,
-            enabled: reportsSelection
+            enabled: reportsCell
         )
+    }
+
+    static func commentSlotLeading(gutterWidth: CGFloat) -> CGFloat {
+        2 * (gutterWidth + 8) + 14
     }
 
     private var selectionLine: Int? {

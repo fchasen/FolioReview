@@ -297,6 +297,14 @@ public struct FolioView: View {
         selection != nil || onLineSelectionChange != nil
     }
 
+    private var cellReportingEnabled: Bool {
+        #if os(macOS)
+        selectionReportingEnabled || onCreateComment != nil
+        #else
+        selectionReportingEnabled
+        #endif
+    }
+
     private struct RowMetrics {
         let gutterWidth: CGFloat
         let allowsTextSelection: Bool
@@ -370,22 +378,40 @@ public struct FolioView: View {
 
     @ViewBuilder
     private var rowContainer: some View {
+        let reportingRows = rows
+            .coordinateSpace(name: FolioSelectionMath.coordinateSpaceName)
+            .environment(\.folioSelectableCellRegistry, cellReportingEnabled ? cellRegistry : nil)
+        #if os(macOS)
+        let hoverRows = reportingRows.folioCommentHover(
+            registry: cellRegistry,
+            theme: theme,
+            slotLeading: commentSlotLeading,
+            marks: commentMarkIndex,
+            onCreate: onCreateComment
+        )
         if selectionReportingEnabled {
-            #if os(macOS)
-            rows
-                .coordinateSpace(name: FolioSelectionMath.coordinateSpaceName)
-                .environment(\.folioSelectableCellRegistry, cellRegistry)
-                .gesture(selectionDragGesture)
-            #else
-            rows
-                .coordinateSpace(name: FolioSelectionMath.coordinateSpaceName)
-                .environment(\.folioSelectableCellRegistry, cellRegistry)
-            #endif
+            hoverRows.gesture(selectionDragGesture)
         } else {
-            rows
-                .coordinateSpace(name: FolioSelectionMath.coordinateSpaceName)
+            hoverRows
+        }
+        #else
+        reportingRows
+        #endif
+    }
+
+    #if os(macOS)
+    private var commentSlotLeading: CGFloat {
+        let gutterWidth = artifact.gutterWidth
+        switch content {
+        case .diff(_, _, .split):
+            return SplitFolioRow.commentSlotLeading(gutterWidth: gutterWidth)
+        case .diff(_, _, .unified):
+            return FolioRow.commentSlotLeading(gutterWidth: gutterWidth)
+        case .code:
+            return CodeFolioRow.commentSlotLeading(gutterWidth: gutterWidth, showsLineNumber: showsLineNumbers)
         }
     }
+    #endif
 
     @ViewBuilder
     private func editableCodeBody(startLine: Int) -> some View {
@@ -669,7 +695,7 @@ public struct FolioView: View {
                         onCreateComment: createCommentClosure(line: lookup.lineNum, side: lookup.side),
                         isInSelection: isLineSelected(lookup.lineNum, side: lookup.side),
                         coordinateSpace: FolioSelectionMath.coordinateSpaceName,
-                        reportsSelection: selectionReportingEnabled,
+                        reportsCell: cellReportingEnabled,
                         intralineRanges: diff.unifiedIntralineByHunkIdx[absIdx] ?? [],
                         allowsTextSelection: metrics.allowsTextSelection
                     )
@@ -719,7 +745,7 @@ public struct FolioView: View {
                         isLeftInSelection: isLineSelected(leftLineNum, side: .oldFile),
                         isRightInSelection: isLineSelected(rightLineNum, side: .newFile),
                         coordinateSpace: FolioSelectionMath.coordinateSpaceName,
-                        reportsSelection: selectionReportingEnabled,
+                        reportsCell: cellReportingEnabled,
                         allowsTextSelection: metrics.allowsTextSelection
                     )
                     splitSlots(leftLine: leftLine, rightLine: rightLine)
@@ -854,7 +880,7 @@ public struct FolioView: View {
                     onCreateComment: createCommentClosure(line: lineNum, side: .newFile),
                     isInSelection: isLineSelected(lineNum, side: .newFile),
                     coordinateSpace: FolioSelectionMath.coordinateSpaceName,
-                    reportsSelection: selectionReportingEnabled
+                    reportsCell: cellReportingEnabled
                 )
             }
         }

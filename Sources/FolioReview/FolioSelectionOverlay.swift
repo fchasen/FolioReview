@@ -5,22 +5,41 @@ struct FolioSelectableCell: Equatable, Hashable {
     let id: String
     let line: Int
     let side: AnchorRange.Side
+    let contextOldLine: Int?
     let frame: CGRect
 }
 
 final class FolioSelectableCellRegistry {
     private var cellsByID: [String: FolioSelectableCell] = [:]
+    private var hiddenCellsByID: [String: FolioSelectableCell] = [:]
+
+    var onChange: (() -> Void)?
 
     var cells: [FolioSelectableCell] {
         Array(cellsByID.values)
     }
 
-    func update(_ cell: FolioSelectableCell) {
-        cellsByID[cell.id] = cell
+    func cell(at point: CGPoint) -> FolioSelectableCell? {
+        cellsByID.values.first { $0.frame.contains(point) }
     }
 
-    func remove(id: String) {
-        cellsByID[id] = nil
+    func update(_ cell: FolioSelectableCell) {
+        hiddenCellsByID[cell.id] = nil
+        guard cellsByID[cell.id] != cell else { return }
+        cellsByID[cell.id] = cell
+        onChange?()
+    }
+
+    func hide(id: String) {
+        guard let cell = cellsByID.removeValue(forKey: id) else { return }
+        hiddenCellsByID[id] = cell
+        onChange?()
+    }
+
+    func show(id: String) {
+        guard cellsByID[id] == nil, let cell = hiddenCellsByID.removeValue(forKey: id) else { return }
+        cellsByID[id] = cell
+        onChange?()
     }
 }
 
@@ -39,6 +58,7 @@ private struct FolioCellReporter: ViewModifier {
     let id: String
     let line: Int
     let side: AnchorRange.Side
+    let contextOldLine: Int?
     let space: String
 
     @Environment(\.folioSelectableCellRegistry) private var registry
@@ -52,7 +72,8 @@ private struct FolioCellReporter: ViewModifier {
                     } action: { frame in
                         registry.update(cell(frame: frame))
                     }
-                    .onDisappear { registry.remove(id: id) }
+                    .onAppear { registry.show(id: id) }
+                    .onDisappear { registry.hide(id: id) }
             } else {
                 content
                     .background(
@@ -64,7 +85,8 @@ private struct FolioCellReporter: ViewModifier {
                                 }
                         }
                     )
-                    .onDisappear { registry.remove(id: id) }
+                    .onAppear { registry.show(id: id) }
+                    .onDisappear { registry.hide(id: id) }
             }
         } else {
             content
@@ -72,7 +94,7 @@ private struct FolioCellReporter: ViewModifier {
     }
 
     private func cell(frame: CGRect) -> FolioSelectableCell {
-        FolioSelectableCell(id: id, line: line, side: side, frame: frame)
+        FolioSelectableCell(id: id, line: line, side: side, contextOldLine: contextOldLine, frame: frame)
     }
 }
 
@@ -82,11 +104,18 @@ extension View {
         id: String,
         line: Int?,
         side: AnchorRange.Side,
+        contextOldLine: Int? = nil,
         in space: String,
         enabled: Bool = true
     ) -> some View {
         if enabled, let line {
-            modifier(FolioCellReporter(id: id, line: line, side: side, space: space))
+            modifier(FolioCellReporter(
+                id: id,
+                line: line,
+                side: side,
+                contextOldLine: contextOldLine,
+                space: space
+            ))
         } else {
             self
         }

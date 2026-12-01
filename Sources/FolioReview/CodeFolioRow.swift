@@ -18,9 +18,7 @@ struct CodeFolioRow: View {
     let onCreateComment: (() -> Void)?
     let isInSelection: Bool
     let coordinateSpace: String
-    let reportsSelection: Bool
-
-    @State private var isHovered: Bool = false
+    let reportsCell: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -34,9 +32,7 @@ struct CodeFolioRow: View {
             CommentSlot(
                 mark: commentMark,
                 theme: theme,
-                isHovered: isHovered,
-                onMarkTap: onCommentMarkTap,
-                onCreate: onCreateComment
+                onMarkTap: onCommentMarkTap
             )
             FolioHighlightedText(
                 text: text,
@@ -73,12 +69,7 @@ struct CodeFolioRow: View {
         .scaledFont(.caption, design: .monospaced)
         .lineLimit(nil)
         .fixedSize(horizontal: false, vertical: true)
-        #if os(macOS)
-        .onHover { hovering in
-            guard onCreateComment != nil, isHovered != hovering else { return }
-            isHovered = hovering
-        }
-        #else
+        #if !os(macOS)
         .onLongPressGesture(minimumDuration: 0.4, maximumDistance: 10) {
             guard let onCreateComment else { return }
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -90,7 +81,11 @@ struct CodeFolioRow: View {
             line: lineNumber,
             side: .newFile,
             in: coordinateSpace,
-            enabled: reportsSelection
+            enabled: reportsCell
         )
+    }
+
+    static func commentSlotLeading(gutterWidth: CGFloat, showsLineNumber: Bool) -> CGFloat {
+        showsLineNumber ? gutterWidth + 8 : 0
     }
 }

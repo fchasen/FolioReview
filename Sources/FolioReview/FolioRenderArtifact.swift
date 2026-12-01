@@ -17,7 +17,9 @@ struct FolioRenderArtifact: Sendable, Equatable {
     struct Diff: Sendable, Equatable {
         let hunk: DiffHunk
         let lineRanges: [NSRange]
-        let runsByLine: [[FolioHighlighter.Run]]
+        private(set) var runsByLine: [[FolioHighlighter.Run]]
+        private(set) var highlightedLines: IndexSet
+        let highlighting: FolioDiffHighlighting?
         let intralineDiffByText: [FolioTextPair: IntralineDiff.Result]
         let unifiedIntralineByHunkIdx: [Int: [NSRange]]
         let splitRows: [SplitRowDescriptor]
@@ -29,6 +31,8 @@ struct FolioRenderArtifact: Sendable, Equatable {
             hunk: DiffHunk,
             lineRanges: [NSRange],
             runsByLine: [[FolioHighlighter.Run]],
+            highlightedLines: IndexSet,
+            highlighting: FolioDiffHighlighting?,
             intralineDiffByText: [FolioTextPair: IntralineDiff.Result],
             unifiedIntralineByHunkIdx: [Int: [NSRange]],
             splitRows: [SplitRowDescriptor],
@@ -38,6 +42,8 @@ struct FolioRenderArtifact: Sendable, Equatable {
             self.hunk = hunk
             self.lineRanges = lineRanges
             self.runsByLine = runsByLine
+            self.highlightedLines = highlightedLines
+            self.highlighting = highlighting
             self.intralineDiffByText = intralineDiffByText
             self.unifiedIntralineByHunkIdx = unifiedIntralineByHunkIdx
             self.splitRows = splitRows
@@ -48,6 +54,19 @@ struct FolioRenderArtifact: Sendable, Equatable {
                 runningMax = max(runningMax, row.maxIndex)
                 return runningMax
             }
+        }
+
+        func unhighlightedLines(in lines: IndexSet) -> IndexSet {
+            guard highlighting != nil else { return IndexSet() }
+            return lines.subtracting(highlightedLines)
+        }
+
+        mutating func mergeHighlights(_ runs: [Int: [FolioHighlighter.Run]], lines: IndexSet) {
+            let valid = lines.filteredIndexSet { runsByLine.indices.contains($0) }
+            for line in valid {
+                runsByLine[line] = runs[line] ?? []
+            }
+            highlightedLines.formUnion(valid)
         }
 
         func splitRows(clippedTo range: ClosedRange<Int>) -> [SplitRowDescriptor] {
@@ -117,6 +136,12 @@ struct FolioRenderArtifact: Sendable, Equatable {
         gutterWidth: 30
     )
 
+    func mergingHighlights(_ runs: [Int: [FolioHighlighter.Run]], lines: IndexSet) -> FolioRenderArtifact {
+        guard case var .diff(diff) = kind else { return self }
+        diff.mergeHighlights(runs, lines: lines)
+        return FolioRenderArtifact(kind: .diff(diff), gutterWidth: gutterWidth)
+    }
+
     var totalLineCount: Int {
         switch kind {
         case let .diff(d): return d.hunk.lines.count
@@ -132,6 +157,8 @@ struct FolioRenderArtifact: Sendable, Equatable {
                 + estimatedCost(of: diff.hunk)
                 + estimatedCost(of: diff.lineRanges)
                 + estimatedCost(of: diff.runsByLine)
+                + diff.highlightedLines.rangeView.count * 16
+                + (diff.highlighting?.estimatedByteCost ?? 0)
                 + estimatedCost(of: diff.intralineDiffByText)
                 + estimatedCost(of: diff.unifiedIntralineByHunkIdx)
                 + estimatedCost(of: diff.splitRows)
@@ -195,7 +222,8 @@ private func estimatedCost(of splitRows: [FolioRenderArtifact.SplitRowDescriptor
 }
 
 enum FolioRenderArtifactBuilder {
-    static let highlightUTF16Limit = 250_000
+    static let highlightUTF16Limit = 2_000_000
+    static let codeHighlightUTF16Limit = 250_000
 
     static func skeleton(
         content: FolioContent,
@@ -211,6 +239,8 @@ enum FolioRenderArtifactBuilder {
                     hunk: hunk,
                     lineRanges: lineRanges,
                     runsByLine: Array(repeating: [], count: lineRanges.count),
+                    highlightedLines: IndexSet(),
+                    highlighting: nil,
                     intralineDiffByText: [:],
                     unifiedIntralineByHunkIdx: [:],
                     splitRows: makeSplitRows(for: hunk.lines, cache: [:]),
@@ -238,7 +268,8 @@ enum FolioRenderArtifactBuilder {
         content: FolioContent,
         contextLines: Int,
         path: String,
-        theme: HighlightTheme
+        theme: HighlightTheme,
+        visibleLines: IndexSet? = nil
     ) -> FolioRenderArtifact {
         switch content {
         case let .diff(hunk, _, _):
@@ -247,12 +278,26 @@ enum FolioRenderArtifactBuilder {
             let unifiedIntraline = makeUnifiedIntralineByHunkIdx(for: hunk.lines, cache: intralineCache)
             let folded = DiffFolder.fold(hunk, contextLines: contextLines).sections
             let gutter = makeGutterWidth(for: hunk.lines[...])
-            let runs = computeRuns(path: path, content: content, theme: theme)
+            let highlighting = makeDiffHighlighting(path: path, lines: hunk.lines, lineRanges: lineRanges, theme: theme)
+            var runsByLine = Array(repeating: [FolioHighlighter.Run](), count: lineRanges.count)
+            let highlightedLines: IndexSet
+            if let highlighting {
+                let initialLines = (visibleLines ?? FolioDiffVisibility.foldedLines(sections: folded))
+                    .filteredIndexSet { lineRanges.indices.contains($0) }
+                for (line, runs) in highlighting.runsByLine(for: initialLines) {
+                    runsByLine[line] = runs
+                }
+                highlightedLines = initialLines
+            } else {
+                highlightedLines = IndexSet(integersIn: lineRanges.indices)
+            }
             return FolioRenderArtifact(
                 kind: .diff(.init(
                     hunk: hunk,
                     lineRanges: lineRanges,
-                    runsByLine: makeRunsByLine(runs: runs, lineRanges: lineRanges),
+                    runsByLine: runsByLine,
+                    highlightedLines: highlightedLines,
+                    highlighting: highlighting,
                     intralineDiffByText: intralineCache,
                     unifiedIntralineByHunkIdx: unifiedIntraline,
                     splitRows: makeSplitRows(for: hunk.lines, cache: intralineCache),
@@ -291,9 +336,28 @@ enum FolioRenderArtifactBuilder {
             let corpus = makeDiffCorpus(hunk.lines)
             return highlighter.runs(for: corpus, language: language)
         case let .code(text, _):
-            guard (text as NSString).length <= highlightUTF16Limit else { return [] }
+            guard (text as NSString).length <= codeHighlightUTF16Limit else { return [] }
             return highlighter.runs(for: text, language: language)
         }
+    }
+
+    static func makeDiffHighlighting(
+        path: String,
+        lines: [DiffLine],
+        lineRanges: [NSRange],
+        theme: HighlightTheme
+    ) -> FolioDiffHighlighting? {
+        let language = CodeLanguageRegistry.detect(path: path)
+        guard language.id != CodeLanguage.plain.id,
+              !lines.isEmpty,
+              diffTextLength(lines) <= highlightUTF16Limit,
+              let session = FolioHighlighter(theme: theme).makeSession(
+                for: makeDiffCorpus(lines),
+                language: language
+              ) else {
+            return nil
+        }
+        return FolioDiffHighlighting(session: session, lineRanges: lineRanges)
     }
 
     private static func diffTextLength(_ lines: [DiffLine]) -> Int {
@@ -348,7 +412,20 @@ enum FolioRenderArtifactBuilder {
         lineRanges: [NSRange]
     ) -> [[FolioHighlighter.Run]] {
         var runsByLine = Array(repeating: [FolioHighlighter.Run](), count: lineRanges.count)
-        guard !runs.isEmpty, !lineRanges.isEmpty else { return runsByLine }
+        bucketRuns(runs, lineRanges: lineRanges, lines: lineRanges.indices) { line, run in
+            runsByLine[line].append(run)
+        }
+        return runsByLine
+    }
+
+    static func bucketRuns(
+        _ runs: [FolioHighlighter.Run],
+        lineRanges: [NSRange],
+        lines: Range<Int>,
+        _ body: (Int, FolioHighlighter.Run) -> Void
+    ) {
+        let lines = lines.clamped(to: lineRanges.indices)
+        guard !runs.isEmpty, !lines.isEmpty else { return }
 
         let sortedRuns = runs.sorted {
             if $0.range.location == $1.range.location {
@@ -356,12 +433,12 @@ enum FolioRenderArtifactBuilder {
             }
             return $0.range.location < $1.range.location
         }
-        var lineIndex = 0
+        var lineIndex = lines.lowerBound
 
         for run in sortedRuns {
             let runStart = run.range.location
             let runEnd = run.range.location + run.range.length
-            while lineIndex < lineRanges.count {
+            while lineIndex < lines.upperBound {
                 let lineRange = lineRanges[lineIndex]
                 let lineEnd = lineRange.location + lineRange.length
                 if lineEnd > runStart { break }
@@ -369,17 +446,15 @@ enum FolioRenderArtifactBuilder {
             }
 
             var idx = lineIndex
-            while idx < lineRanges.count {
+            while idx < lines.upperBound {
                 let lineRange = lineRanges[idx]
                 if lineRange.location >= runEnd { break }
                 if NSIntersectionRange(run.range, lineRange).length > 0 {
-                    runsByLine[idx].append(run)
+                    body(idx, run)
                 }
                 idx += 1
             }
         }
-
-        return runsByLine
     }
 
     private static func makeIntralineCache(for lines: [DiffLine]) -> [FolioTextPair: IntralineDiff.Result] {

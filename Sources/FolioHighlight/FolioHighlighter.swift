@@ -22,6 +22,48 @@ public final class FolioHighlighter {
         }
     }
 
+    public struct RangeRuns: Sendable, Equatable {
+        public let range: NSRange
+        public let runs: [Run]
+
+        public init(range: NSRange, runs: [Run]) {
+            self.range = range
+            self.runs = runs
+        }
+    }
+
+    public final class Session: @unchecked Sendable {
+        public let utf16Length: Int
+
+        private let tree: MutableTree
+        private let query: Query
+        private let theme: HighlightTheme
+        private let lock = NSLock()
+
+        fileprivate init(tree: MutableTree, query: Query, theme: HighlightTheme, utf16Length: Int) {
+            self.tree = tree
+            self.query = query
+            self.theme = theme
+            self.utf16Length = utf16Length
+        }
+
+        public func runs(in ranges: [NSRange]) -> [RangeRuns] {
+            let merged = FolioHighlighter.mergedRanges(ranges, clampedTo: utf16Length)
+            guard !merged.isEmpty else { return [] }
+            return lock.withLock {
+                guard let root = tree.rootNode else {
+                    return merged.map { RangeRuns(range: $0, runs: []) }
+                }
+                return merged.map { range in
+                    let cursor = query.execute(node: root, in: tree)
+                    cursor.setByteRange(range: UInt32(range.location * 2)..<UInt32(NSMaxRange(range) * 2))
+                    let runs = cursor.highlights().compactMap { FolioHighlighter.run(from: $0, theme: theme) }
+                    return RangeRuns(range: range, runs: runs)
+                }
+            }
+        }
+    }
+
     public var theme: HighlightTheme
 
     private var parser: Parser?
@@ -37,7 +79,7 @@ public final class FolioHighlighter {
     public func runs(for snippetText: String, language: CodeLanguage) -> [Run] {
         guard language.id != CodeLanguage.plain.id,
               let tsLanguage = language.language,
-              let queryData = queryData(for: language) else {
+              let query = Self.compiledQuery(for: language, tsLanguage: tsLanguage) else {
             return []
         }
 
@@ -51,17 +93,10 @@ public final class FolioHighlighter {
         guard let tree = parser.parse(snippetText) else { return [] }
         guard let root = tree.rootNode else { return [] }
 
-        let query: Query
-        do {
-            query = try Query(language: tsLanguage, data: queryData)
-        } catch {
-            return []
-        }
-
         let cursor = query.execute(node: root, in: tree)
         let highlights = cursor.highlights()
 
-        return highlights.compactMap { runFromHighlight($0) }
+        return highlights.compactMap { Self.run(from: $0, theme: theme) }
     }
 
     public func reset(text: String, language: CodeLanguage) -> [Run] {
@@ -70,7 +105,7 @@ public final class FolioHighlighter {
 
         guard language.id != CodeLanguage.plain.id,
               let tsLanguage = language.language,
-              let queryData = queryData(for: language) else {
+              let query = Self.compiledQuery(for: language, tsLanguage: tsLanguage) else {
             parser = nil
             tree = nil
             query = nil
@@ -94,23 +129,13 @@ public final class FolioHighlighter {
             return []
         }
 
-        let query: Query
-        do {
-            query = try Query(language: tsLanguage, data: queryData)
-        } catch {
-            self.parser = nil
-            self.tree = nil
-            self.query = nil
-            return []
-        }
-
         self.parser = parser
         self.tree = tree
         self.query = query
 
         guard let root = tree.rootNode else { return [] }
         let cursor = query.execute(node: root, in: tree)
-        return cursor.highlights().compactMap { runFromHighlight($0) }
+        return cursor.highlights().compactMap { Self.run(from: $0, theme: theme) }
     }
 
     public func didEdit(replacedRange: NSRange, replacement: String, in newText: String) -> EditResult {
@@ -157,27 +182,84 @@ public final class FolioHighlighter {
         }
         let cursor = query.execute(node: root, in: newTree)
         cursor.setByteRange(range: UInt32(lower * 2)..<UInt32(upper * 2))
-        let runs = cursor.highlights().compactMap { runFromHighlight($0) }
+        let runs = cursor.highlights().compactMap { Self.run(from: $0, theme: theme) }
 
         return EditResult(invalidatedRange: invalidated, newRuns: runs)
     }
 
-    private func runFromHighlight(_ named: NamedRange) -> Run? {
-        guard let color = colorForCaptureName(named.nameComponents) else { return nil }
+    public func makeSession(for text: String, language: CodeLanguage) -> Session? {
+        guard language.id != CodeLanguage.plain.id,
+              let tsLanguage = language.language,
+              let query = Self.compiledQuery(for: language, tsLanguage: tsLanguage) else {
+            return nil
+        }
+
+        let parser = Parser()
+        do {
+            try parser.setLanguage(tsLanguage)
+        } catch {
+            return nil
+        }
+
+        guard let tree = parser.parse(text) else { return nil }
+        return Session(
+            tree: tree,
+            query: query,
+            theme: theme,
+            utf16Length: (text as NSString).length
+        )
+    }
+
+    public func runs(for text: String, language: CodeLanguage, in ranges: [NSRange]) -> [RangeRuns] {
+        makeSession(for: text, language: language)?.runs(in: ranges) ?? []
+    }
+
+    public static func mergedRanges(_ ranges: [NSRange], clampedTo length: Int = .max) -> [NSRange] {
+        let clamped = ranges.compactMap { range -> NSRange? in
+            let lower = Swift.max(0, range.location)
+            let upper = Swift.min(length, range.location + range.length)
+            guard upper > lower else { return nil }
+            return NSRange(location: lower, length: upper - lower)
+        }
+        .sorted { $0.location < $1.location }
+
+        var merged: [NSRange] = []
+        for range in clamped {
+            if let last = merged.last, range.location <= NSMaxRange(last) {
+                let upper = Swift.max(NSMaxRange(last), NSMaxRange(range))
+                merged[merged.count - 1] = NSRange(location: last.location, length: upper - last.location)
+            } else {
+                merged.append(range)
+            }
+        }
+        return merged
+    }
+
+    fileprivate static func run(from named: NamedRange, theme: HighlightTheme) -> Run? {
+        guard let color = color(forCaptureName: named.nameComponents, theme: theme) else { return nil }
         let lo = Int(named.tsRange.bytes.lowerBound) / 2
         let hi = Int(named.tsRange.bytes.upperBound) / 2
         guard hi >= lo else { return nil }
         return Run(range: NSRange(location: lo, length: hi - lo), color: color)
     }
 
-    private func colorForCaptureName(_ components: [String]) -> PlatformColor? {
+    private static func color(forCaptureName components: [String], theme: HighlightTheme) -> PlatformColor? {
         let full = components.joined(separator: ".")
         if let color = CaptureMapping.color(for: full, theme: theme) { return color }
         guard let head = components.first else { return nil }
         return CaptureMapping.color(for: head, theme: theme)
     }
 
-    private func queryData(for language: CodeLanguage) -> Data? {
+    private static let queryCache = QueryCache()
+
+    private static func compiledQuery(for language: CodeLanguage, tsLanguage: Language) -> Query? {
+        queryCache.query(for: language.id) {
+            guard let data = queryData(for: language) else { return nil }
+            return try? Query(language: tsLanguage, data: data)
+        }
+    }
+
+    private static func queryData(for language: CodeLanguage) -> Data? {
         guard let own = querySource(for: language) else { return nil }
         var sources = [own]
         var visited: Set<String> = [language.id]
@@ -190,7 +272,7 @@ public final class FolioHighlighter {
         return Data(sources.joined(separator: "\n").utf8)
     }
 
-    private func querySource(for language: CodeLanguage) -> String? {
+    private static func querySource(for language: CodeLanguage) -> String? {
         guard let bundle = language.bundle, let resource = language.queryResource,
               let url = bundle.url(forResource: resource, withExtension: "scm", subdirectory: "Queries")
                 ?? bundle.url(forResource: resource, withExtension: "scm")
@@ -243,5 +325,33 @@ public final class FolioHighlighter {
         }
         let column = UInt32((utf16Offset - lineStartUtf16) * 2)
         return Point(row: row, column: column)
+    }
+}
+
+private final class QueryCache: @unchecked Sendable {
+    private final class Entry: @unchecked Sendable {
+        let lock = NSLock()
+        var isResolved = false
+        var query: Query?
+    }
+
+    private let lock = NSLock()
+    private var entries: [String: Entry] = [:]
+
+    func query(for id: String, build: () -> Query?) -> Query? {
+        let entry = lock.withLock {
+            if let existing = entries[id] { return existing }
+            let created = Entry()
+            entries[id] = created
+            return created
+        }
+
+        return entry.lock.withLock {
+            if !entry.isResolved {
+                entry.query = build()
+                entry.isResolved = true
+            }
+            return entry.query
+        }
     }
 }

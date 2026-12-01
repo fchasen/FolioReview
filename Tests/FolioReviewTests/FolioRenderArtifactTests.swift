@@ -124,7 +124,7 @@ final class FolioRenderArtifactTests: XCTestCase {
     }
 
     func testLargeCodeArtifactSkipsHighlightRuns() {
-        let text = String(repeating: "let value = 1;\n", count: FolioRenderArtifactBuilder.highlightUTF16Limit / 14 + 1)
+        let text = String(repeating: "let value = 1;\n", count: FolioRenderArtifactBuilder.codeHighlightUTF16Limit / 14 + 1)
         let artifact = FolioRenderArtifactBuilder.full(
             content: .code(text, startLine: 1),
             contextLines: 3,

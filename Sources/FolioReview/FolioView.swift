@@ -37,10 +37,11 @@ public struct FolioView: View {
     @State private var skeleton = FolioSkeletonArtifactBox()
     @State private var commentMarkIndex: FolioCommentMarkIndex
     @State private var capExpanded: Bool = false
+    @State private var highlightsInFlight = IndexSet()
 
     private let expandStep: Int = 10
     private let gapExpandStep: Int = 20
-    private let progressiveCap: Int = 800
+    private let progressiveCap: Int = FolioDiffVisibility.progressiveCap
 
     struct LoadedArtifact {
         let key: FolioRenderArtifactTaskKey
@@ -50,6 +51,11 @@ public struct FolioView: View {
     struct GapRevealState: Equatable {
         var revealedFromTop: Int = 0
         var revealedFromBottom: Int = 0
+    }
+
+    struct HighlightDemand: Equatable {
+        let highlighting: ObjectIdentifier?
+        let lines: IndexSet
     }
 
     public init(
@@ -129,6 +135,9 @@ public struct FolioView: View {
         .task(id: key) {
             await refreshArtifact(key: key)
         }
+        .onChange(of: highlightDemand) { _, demand in
+            requestHighlights(demand)
+        }
         .onChange(of: commentMarks, initial: true) { _, marks in
             commentMarkIndex = FolioCommentMarkIndex(marks)
         }
@@ -165,6 +174,12 @@ public struct FolioView: View {
     @MainActor
     private func refreshArtifact(key: FolioRenderArtifactTaskKey) async {
         let theme = self.theme
+        let visibleLines: IndexSet?
+        if case let .diff(diff) = skeleton.artifact(content: content, contextLines: initialContextLines).kind {
+            visibleLines = visibleDiffLines(in: diff)
+        } else {
+            visibleLines = nil
+        }
 
         let artifactTask = Task.detached(priority: .userInitiated) {
             let cacheKey = FolioRenderArtifactCacheKey(key)
@@ -176,7 +191,8 @@ public struct FolioView: View {
                 content: key.content.folioContent,
                 contextLines: key.contextLines,
                 path: key.path,
-                theme: theme
+                theme: theme,
+                visibleLines: visibleLines
             )
             if !Task.isCancelled {
                 await FolioRenderArtifactCache.shared.store(artifact, for: cacheKey)
@@ -189,7 +205,61 @@ public struct FolioView: View {
             artifactTask.cancel()
         }
         guard !Task.isCancelled else { return }
+        highlightsInFlight = IndexSet()
         loadedArtifact = LoadedArtifact(key: key, artifact: full)
+    }
+
+    private var highlightDemand: HighlightDemand {
+        guard let loadedArtifact,
+              case let .diff(diff) = loadedArtifact.artifact.kind,
+              let highlighting = diff.highlighting,
+              loadedArtifact.key == artifactTaskKey else {
+            return HighlightDemand(highlighting: nil, lines: IndexSet())
+        }
+        let lines = diff.unhighlightedLines(in: visibleDiffLines(in: diff)).subtracting(highlightsInFlight)
+        return HighlightDemand(highlighting: ObjectIdentifier(highlighting), lines: lines)
+    }
+
+    private func visibleDiffLines(in diff: FolioRenderArtifact.Diff) -> IndexSet {
+        guard case let .diff(_, anchor, _) = content else { return IndexSet() }
+        if let anchor {
+            return FolioDiffVisibility.anchoredLines(bounds: SnippetWindow.bounds(
+                hunk: diff.hunk,
+                anchor: anchor,
+                contextAbove: contextAbove,
+                contextBelow: contextBelow
+            ))
+        }
+        return FolioDiffVisibility.foldedLines(
+            sections: diff.foldedSections,
+            gapStates: gapStates,
+            capExpanded: capExpanded,
+            cap: progressiveCap
+        )
+    }
+
+    @MainActor
+    private func requestHighlights(_ demand: HighlightDemand) {
+        guard !demand.lines.isEmpty,
+              let loadedArtifact,
+              case let .diff(diff) = loadedArtifact.artifact.kind,
+              let highlighting = diff.highlighting,
+              demand.highlighting == ObjectIdentifier(highlighting) else { return }
+        let lines = demand.lines
+        highlightsInFlight.formUnion(lines)
+        Task { @MainActor in
+            let runs = await Task.detached(priority: .userInitiated) {
+                highlighting.runsByLine(for: lines)
+            }.value
+            highlightsInFlight.subtract(lines)
+            guard let current = self.loadedArtifact,
+                  case let .diff(currentDiff) = current.artifact.kind,
+                  currentDiff.highlighting === highlighting else { return }
+            self.loadedArtifact = LoadedArtifact(
+                key: current.key,
+                artifact: current.artifact.mergingHighlights(runs, lines: lines)
+            )
+        }
     }
 
     private var header: some View {
@@ -470,45 +540,9 @@ public struct FolioView: View {
         }
     }
 
-    private struct ProgressiveCapInfo {
-        let cutSectionIdx: Int
-        let cappedEnd: Int
-        let hiddenLineCount: Int
-    }
-
-    private func progressiveCapInfo(for sections: [FoldedDiff.Section]) -> ProgressiveCapInfo? {
+    private func progressiveCapInfo(for sections: [FoldedDiff.Section]) -> FolioDiffVisibility.ProgressiveCap? {
         if capExpanded { return nil }
-        var totalLines = 0
-        for s in sections {
-            if case let .lines(start, end) = s {
-                totalLines += end - start + 1
-            }
-        }
-        guard totalLines > progressiveCap else { return nil }
-
-        var soFar = 0
-        for (i, s) in sections.enumerated() {
-            guard case let .lines(start, end) = s else { continue }
-            let size = end - start + 1
-            if soFar + size <= progressiveCap {
-                soFar += size
-                continue
-            }
-            let remaining = progressiveCap - soFar
-            let cappedEnd = remaining > 0 ? start + remaining - 1 : start - 1
-            var hiddenInLater = 0
-            for j in (i + 1)..<sections.count {
-                if case let .lines(s2, e2) = sections[j] {
-                    hiddenInLater += e2 - s2 + 1
-                }
-            }
-            return ProgressiveCapInfo(
-                cutSectionIdx: i,
-                cappedEnd: cappedEnd,
-                hiddenLineCount: (end - cappedEnd) + hiddenInLater
-            )
-        }
-        return nil
+        return FolioDiffVisibility.progressiveCap(for: sections, cap: progressiveCap)
     }
 
     @ViewBuilder

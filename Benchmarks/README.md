@@ -24,6 +24,7 @@ $BIN/FolioBench --runs               # time computeRuns, then tree-sitter parse 
 - `--every <n>` — change every n-th line (default `20`).
 - `--files <n>` — number of `FolioView`s / hunks (default `8`).
 - `--selection 0|1` — bind a line selection (default `1`).
+- `--hover` — move the pointer to the middle of the benchmark window before the window is shown, so hover tracking runs under a stationary pointer while content scrolls. SwiftUI picks up hover only when the pointer is already inside the window as it appears. Moving the mouse during the run changes the result, and the pointer stays there after the run.
 
 ## FolioSnapshot
 

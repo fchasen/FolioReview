@@ -13,6 +13,7 @@ let every = arguments.int("--every", default: 20, minimum: 1)
 let fileCount = arguments.int("--files", default: 8, minimum: 1)
 let mode = arguments.mode()
 let withSelection = arguments.string("--selection", default: "1") == "1"
+let withHover = arguments.flag("--hover")
 let languagePath = arguments.string("--path", default: (sourcePath as NSString).lastPathComponent)
 let hunks = (0..<fileCount).map { SourceHunk.make(source: source, every: every, seed: $0) }
 
@@ -112,6 +113,9 @@ func benchmarkScroll() {
         size: viewport
     )
     let host = offscreen.host
+    if withHover {
+        offscreen.movePointerToCenter()
+    }
     let start = milliseconds()
     offscreen.show()
     host.layoutSubtreeIfNeeded()
@@ -142,8 +146,8 @@ func benchmarkScroll() {
         let maximum = times.last ?? 0
         let overBudget = times.filter { $0 > 16.7 }.count
         print(String(
-            format: "mode=%@ sel=%d first=%.0fms doc=%.0fpt frames=%d avg=%.2fms p95=%.2fms max=%.1fms >16.7ms=%d",
-            mode.name, withSelection ? 1 : 0, firstFrame, documentHeight, times.count, average, p95, maximum, overBudget
+            format: "mode=%@ sel=%d hover=%d first=%.0fms doc=%.0fpt frames=%d avg=%.2fms p95=%.2fms max=%.1fms >16.7ms=%d",
+            mode.name, withSelection ? 1 : 0, withHover ? 1 : 0, firstFrame, documentHeight, times.count, average, p95, maximum, overBudget
         ))
         exit(0)
     }

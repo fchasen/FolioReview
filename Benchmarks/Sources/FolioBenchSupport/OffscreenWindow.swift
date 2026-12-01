@@ -18,6 +18,12 @@ public final class OffscreenWindow<Content: View> {
         window.orderFrontRegardless()
     }
 
+    public func movePointerToCenter() {
+        guard let primary = NSScreen.screens.first else { return }
+        let frame = window.frame
+        CGWarpMouseCursorPosition(CGPoint(x: frame.midX, y: primary.frame.maxY - frame.midY))
+    }
+
     public func scrollView() -> NSScrollView? {
         Self.findScrollView(in: host)
     }

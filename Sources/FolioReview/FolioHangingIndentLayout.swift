@@ -3,20 +3,19 @@ import SwiftUI
 struct FolioHangingIndentLayout: Layout {
     static let maximumIndentFraction: CGFloat = 0.5
 
+    let indentWidth: CGFloat
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard subviews.count == 2 else { return .zero }
-        let indent = subviews[0].sizeThatFits(.unspecified)
-        let offset = Self.contentOffset(indentWidth: indent.width, availableWidth: proposal.width)
-        let content = subviews[1].sizeThatFits(Self.contentProposal(width: proposal.width, offset: offset))
-        return CGSize(width: offset + content.width, height: max(indent.height, content.height))
+        guard let content = subviews.first else { return .zero }
+        let offset = Self.contentOffset(indentWidth: indentWidth, availableWidth: proposal.width)
+        let size = content.sizeThatFits(Self.contentProposal(width: proposal.width, offset: offset))
+        return CGSize(width: offset + size.width, height: size.height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard subviews.count == 2 else { return }
-        let indent = subviews[0].sizeThatFits(.unspecified)
-        let offset = Self.contentOffset(indentWidth: indent.width, availableWidth: bounds.width)
-        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(indent))
-        subviews[1].place(
+        guard let content = subviews.first else { return }
+        let offset = Self.contentOffset(indentWidth: indentWidth, availableWidth: bounds.width)
+        content.place(
             at: CGPoint(x: bounds.minX + offset, y: bounds.minY),
             proposal: Self.contentProposal(width: bounds.width, offset: offset)
         )
@@ -27,7 +26,7 @@ struct FolioHangingIndentLayout: Layout {
         return min(indentWidth, max(0, availableWidth) * maximumIndentFraction)
     }
 
-    private static func contentProposal(width: CGFloat?, offset: CGFloat) -> ProposedViewSize {
+    static func contentProposal(width: CGFloat?, offset: CGFloat) -> ProposedViewSize {
         ProposedViewSize(width: width.map { max(0, $0 - offset) }, height: nil)
     }
 }

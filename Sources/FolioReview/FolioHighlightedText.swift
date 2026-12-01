@@ -2,6 +2,11 @@ import SwiftUI
 import FolioHighlight
 
 struct FolioHighlightedText: View, Equatable {
+    struct HangingIndent {
+        let prefix: String
+        let content: AttributedString
+    }
+
     let text: String
     let lineRange: NSRange
     let runs: [FolioHighlighter.Run]
@@ -10,21 +15,36 @@ struct FolioHighlightedText: View, Equatable {
     let backgroundColor: PlatformColor?
     let themeSignature: Int
 
+    @Environment(\.folioFontScale) private var fontScale
+
     var body: some View {
         let attributed = highlightedText
-        let indentCount = FolioTextMetrics.leadingIndentCount(in: text)
         Group {
-            if indentCount > 0, indentCount < attributed.characters.count {
-                let split = attributed.characters.index(attributed.startIndex, offsetBy: indentCount)
-                FolioHangingIndentLayout {
-                    Text(AttributedString(attributed[..<split]))
-                    Text(AttributedString(attributed[split...]))
+            if let indent = Self.hangingIndent(of: attributed, text: text) {
+                FolioHangingIndentLayout(
+                    indentWidth: FolioTextMetrics.indentWidth(of: indent.prefix, pointSize: pointSize)
+                ) {
+                    Text(indent.content)
                 }
             } else {
                 Text(attributed)
             }
         }
         .foregroundColor(Color(defaultColor))
+    }
+
+    static func hangingIndent(of attributed: AttributedString, text: String) -> HangingIndent? {
+        let indentCount = FolioTextMetrics.leadingIndentCount(in: text)
+        guard indentCount > 0, indentCount < attributed.characters.count else { return nil }
+        let split = attributed.characters.index(attributed.startIndex, offsetBy: indentCount)
+        return HangingIndent(
+            prefix: String(text.prefix(indentCount)),
+            content: AttributedString(attributed[split...])
+        )
+    }
+
+    private var pointSize: CGFloat {
+        Font.TextStyle.caption.folioBaseSize * fontScale
     }
 
     static func == (lhs: FolioHighlightedText, rhs: FolioHighlightedText) -> Bool {
